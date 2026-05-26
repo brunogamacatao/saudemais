@@ -1,0 +1,28 @@
+[build-system]
+requires      = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name        = "clinica-tuss"
+version     = "1.0.0"
+description = "Consulta de códigos TUSS e geração de declarações para telemedicina"
+readme      = "README.md"
+requires-python = ">=3.11"
+license     = { text = "MIT" }
+
+# Tkinter e sqlite3 são parte da stdlib — sem dependências externas de runtime.
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pyinstaller>=6.0",
+]
+
+[project.scripts]
+clinica-tuss = "clinica_tuss.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+
+[tool.setuptools.package-data]
+"clinica_tuss.assets" = ["*.ico", "*.png", "*.bmp"]
