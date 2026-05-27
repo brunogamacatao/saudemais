@@ -92,6 +92,7 @@ class TabExames(tk.Frame):
                 self._frame_lista, text="Nenhum exame encontrado.",
                 font=FONT_BODY, bg=BG, fg=TEXT_DIM,
             ).pack(pady=30)
+            self._canvas.yview_moveto(0)
             return
 
         for grupo, exames in grupos.items():
@@ -105,6 +106,7 @@ class TabExames(tk.Frame):
                 self._item_row(codigo, nome)
 
         tk.Frame(self._frame_lista, bg=BG, height=20).pack()
+        self._canvas.yview_moveto(0)
 
     def _item_row(self, codigo: str, nome: str) -> None:
         row = tk.Frame(self._frame_lista, bg=BG, cursor="hand2")
