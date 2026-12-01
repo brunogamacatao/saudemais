@@ -77,72 +77,116 @@ class TabExames(tk.Frame):
             lambda e: self._canvas.itemconfig(self._win_id, width=e.width),
         )
 
-        scroll_cmd = lambda e: self._canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
-        self._canvas.bind("<MouseWheel>", scroll_cmd)
-        self._frame_lista.bind("<MouseWheel>", scroll_cmd)
+        self._bind_scroll(self._canvas, self._frame_lista)
 
-    # ── Renderização ──────────────────────────────────────────────────────────
+    # ── Renderização (com pool de widgets reaproveitados) ────────────────────
+    # Criar/destruir centenas de widgets a cada tecla é muito lento no Tk/X11
+    # e bloqueia o loop de eventos (causando o cursor "pulando" no campo de
+    # busca). Aqui os widgets são reutilizados: só mudam texto e visibilidade.
 
     def _renderizar(self, grupos: dict[str, list[tuple[str, str]]]) -> None:
-        for w in self._frame_lista.winfo_children():
-            w.destroy()
+        self._pool_headers = getattr(self, "_pool_headers", [])
+        self._pool_rows    = getattr(self, "_pool_rows", [])
+        self._vazio        = getattr(self, "_vazio", None)
+
+        for w in self._pool_headers:
+            w["frame"].pack_forget()
+        for r in self._pool_rows:
+            r["frame"].pack_forget()
+        if self._vazio is not None:
+            self._vazio.pack_forget()
+        if getattr(self, "_rodape", None) is not None:
+            self._rodape.pack_forget()
 
         if not grupos:
-            tk.Label(
-                self._frame_lista, text="Nenhum exame encontrado.",
-                font=FONT_BODY, bg=BG, fg=TEXT_DIM,
-            ).pack(pady=30)
+            if self._vazio is None:
+                self._vazio = tk.Label(
+                    self._frame_lista, text="Nenhum exame encontrado.",
+                    font=FONT_BODY, bg=BG, fg=TEXT_DIM,
+                )
+            self._vazio.pack(pady=30)
             self._canvas.yview_moveto(0)
             return
 
+        ih = ir = 0
         for grupo, exames in grupos.items():
-            gh = tk.Frame(self._frame_lista, bg=BG)
-            gh.pack(fill="x", padx=8, pady=(10, 2))
-            tk.Label(gh, text=grupo.upper(), font=FONT_HEAD, bg=BG, fg=ACCENT2).pack(side="left")
-            tk.Frame(gh, bg=BORDER, height=1).pack(
-                side="left", fill="x", expand=True, padx=(6, 0), pady=5
-            )
+            if ih == len(self._pool_headers):
+                self._pool_headers.append(self._novo_header())
+            h = self._pool_headers[ih]; ih += 1
+            h["lbl"].configure(text=grupo.upper())
+            h["frame"].pack(fill="x", padx=8, pady=(10, 2))
             for codigo, nome in exames:
-                self._item_row(codigo, nome)
+                if ir == len(self._pool_rows):
+                    self._pool_rows.append(self._nova_row())
+                r = self._pool_rows[ir]; ir += 1
+                r["codigo"], r["nome"] = codigo, nome
+                r["lbl_cod"].configure(text=codigo)
+                r["lbl_nome"].configure(text=nome)
+                r["frame"].pack(fill="x", padx=4, pady=1)
 
-        tk.Frame(self._frame_lista, bg=BG, height=20).pack()
+        if getattr(self, "_rodape", None) is None:
+            self._rodape = tk.Frame(self._frame_lista, bg=BG, height=20)
+        self._rodape.pack()
         self._canvas.yview_moveto(0)
 
-    def _item_row(self, codigo: str, nome: str) -> None:
-        row = tk.Frame(self._frame_lista, bg=BG, cursor="hand2")
-        row.pack(fill="x", padx=4, pady=1)
+    def _novo_header(self) -> dict:
+        gh = tk.Frame(self._frame_lista, bg=BG)
+        lbl = tk.Label(gh, text="", font=FONT_HEAD, bg=BG, fg=ACCENT2)
+        lbl.pack(side="left")
+        tk.Frame(gh, bg=BORDER, height=1).pack(
+            side="left", fill="x", expand=True, padx=(6, 0), pady=5
+        )
+        self._bind_scroll(gh, lbl)
+        return {"frame": gh, "lbl": lbl}
 
+    def _nova_row(self) -> dict:
+        frame = tk.Frame(self._frame_lista, bg=BG, cursor="hand2")
         lbl_cod = tk.Label(
-            row, text=codigo, font=FONT_CODE,
+            frame, text="", font=FONT_CODE,
             bg=BG3, fg=ACCENT, padx=6, pady=3, width=10,
         )
         lbl_cod.pack(side="left", padx=(4, 6))
-
-        lbl_nome = tk.Label(row, text=nome, font=FONT_BODY, bg=BG, fg=TEXT, anchor="w")
+        lbl_nome = tk.Label(frame, text="", font=FONT_BODY, bg=BG, fg=TEXT, anchor="w")
         lbl_nome.pack(side="left", fill="x", expand=True, pady=3)
 
-        scroll_cmd = lambda e: self._canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
+        r = {"frame": frame, "lbl_cod": lbl_cod, "lbl_nome": lbl_nome,
+             "codigo": "", "nome": "", "after": None}
 
         def on_enter(e):
-            row.configure(bg=HOVER)
-            lbl_nome.configure(bg=HOVER)
+            frame.configure(bg=HOVER); lbl_nome.configure(bg=HOVER)
 
         def on_leave(e):
-            row.configure(bg=BG)
-            lbl_nome.configure(bg=BG)
+            frame.configure(bg=BG); lbl_nome.configure(bg=BG)
+
+        def restaurar():
+            r["after"] = None
+            frame.configure(bg=BG); lbl_nome.configure(bg=BG)
 
         def on_click(e=None):
-            clipboard.copiar(codigo)
-            row.configure(bg=FLASH)
-            lbl_nome.configure(bg=FLASH)
-            self.after(500, lambda: (row.configure(bg=BG), lbl_nome.configure(bg=BG)))
-            self._show_toast(f"✓  {codigo}  —  {nome}")
+            clipboard.copiar(r["codigo"])
+            frame.configure(bg=FLASH); lbl_nome.configure(bg=FLASH)
+            if r["after"]:
+                self.after_cancel(r["after"])
+            r["after"] = self.after(500, restaurar)
+            self._show_toast(f"✓  {r['codigo']}  —  {r['nome']}")
 
-        for w in (row, lbl_cod, lbl_nome):
+        for w in (frame, lbl_cod, lbl_nome):
             w.bind("<Enter>", on_enter)
             w.bind("<Leave>", on_leave)
             w.bind("<Button-1>", on_click)
-            w.bind("<MouseWheel>", scroll_cmd)
+        self._bind_scroll(frame, lbl_cod, lbl_nome)
+        return r
+
+    def _bind_scroll(self, *widgets: tk.Widget) -> None:
+        """Roda do mouse: <MouseWheel> no Windows/macOS, Button-4/5 no Linux."""
+        for w in widgets:
+            w.bind("<MouseWheel>", self._on_wheel)
+            w.bind("<Button-4>", lambda e: self._canvas.yview_scroll(-1, "units"))
+            w.bind("<Button-5>", lambda e: self._canvas.yview_scroll(1, "units"))
+
+    def _on_wheel(self, e) -> None:
+        passo = int(-1 * (e.delta / 120)) or (-1 if e.delta > 0 else 1)
+        self._canvas.yview_scroll(passo, "units")
 
     # ── Toast ─────────────────────────────────────────────────────────────────
 
@@ -160,7 +204,7 @@ class TabExames(tk.Frame):
     def _filtrar(self, *_) -> None:
         if self._debounce_after:
             self.after_cancel(self._debounce_after)
-        self._debounce_after = self.after(80, self.aplicar_filtro)
+        self._debounce_after = self.after(150, self.aplicar_filtro)
 
     def aplicar_filtro(self) -> None:
         """Pode ser chamado externamente após alterações no banco."""
