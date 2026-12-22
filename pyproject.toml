@@ -4,7 +4,7 @@ build-backend = "setuptools.backends.legacy:build"
 
 [project]
 name        = "clinica-tuss"
-version     = "1.0.0"
+version     = "1.1.0"
 description = "Consulta de códigos TUSS e geração de declarações para telemedicina"
 readme      = "README.md"
 requires-python = ">=3.11"

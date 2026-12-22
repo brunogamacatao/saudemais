@@ -11,7 +11,9 @@
 ; ─────────────────────────────────────────────────────────────────────────────
 
 #define AppName      "Clínica TUSS"
-#define AppVersion   "1.0.0"
+#ifndef AppVersion
+  #define AppVersion "1.1.0"   ; sobrescrito por ISCC /DAppVersion=x.y.z no CI
+#endif
 #define AppPublisher "Bruno Catao"
 #define AppExeName   "ClinicaTUSS.exe"
 #define AppDir       "..\dist\ClinicaTUSS"
