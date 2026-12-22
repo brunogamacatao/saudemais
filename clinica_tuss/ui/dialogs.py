@@ -19,22 +19,35 @@ class DialogoBase(tk.Toplevel):
 
     def __init__(self, parent: tk.Misc, titulo: str, largura: int = 420, altura: int | None = None):
         super().__init__(parent)
+        self._parent  = parent
+        self._largura = largura
+        self._altura  = altura
         self.title(titulo)
         self.configure(bg=BG)
-        self.resizable(False, False)
         self.transient(parent)
-        self.grab_set()
-
-        if largura and altura:
-            self.geometry(f"{largura}x{altura}")
-
-        # Centraliza sobre o parent
-        self.update_idletasks()
-        px = parent.winfo_x() + parent.winfo_width()  // 2
-        py = parent.winfo_y() + parent.winfo_height() // 2
-        self.geometry(f"+{px - largura // 2}+{py - 200}")
-
         self.resultado = None
+
+    def _finalizar(self) -> None:
+        """Dimensiona, centraliza sobre a janela principal e ativa o modal.
+
+        Deve ser chamado pelas subclasses DEPOIS de montar todo o conteúdo e
+        antes de wait_window(): só então o tamanho requisitado é conhecido
+        (antes, o WM fixava o tamanho da janela vazia e cortava os botões).
+        """
+        self.update_idletasks()
+        w = max(self._largura, self.winfo_reqwidth())
+        h = max(self._altura or 0, self.winfo_reqheight())
+
+        top = self._parent.winfo_toplevel()
+        px = top.winfo_rootx() + top.winfo_width()  // 2
+        py = top.winfo_rooty() + top.winfo_height() // 2
+        x = max(0, min(px - w // 2, self.winfo_screenwidth()  - w))
+        y = max(0, min(py - h // 2, self.winfo_screenheight() - h))
+
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self.minsize(w, h)
+        self.resizable(True, True)
+        self.grab_set()
 
     # ── Widgets utilitários ───────────────────────────────────────────────────
 
@@ -60,7 +73,7 @@ class DialogoBase(tk.Toplevel):
         cancel_cmd=None,
     ) -> None:
         row = tk.Frame(parent, bg=BG)
-        row.pack(fill="x", pady=(16, 0))
+        row.pack(side="bottom", fill="x", pady=(16, 0))
         tk.Button(
             row, text="Cancelar", font=FONT_SMALL, bg=BG3, fg=TEXT_DIM,
             relief="flat", cursor="hand2", activebackground=BORDER,
@@ -128,6 +141,7 @@ class DialogoExame(DialogoBase):
 
         self._btn_row(outer, ok_cmd=self._salvar)
         self._e_codigo.focus_set()
+        self._finalizar()
         self.wait_window()
 
     def _salvar(self) -> None:
@@ -145,6 +159,67 @@ class DialogoExame(DialogoBase):
         else:
             self._db.adicionar_exame(grupo_id, codigo, nome)
 
+        self.resultado = True
+        self.destroy()
+
+
+# ── Diálogo de resultados da busca online ─────────────────────────────────────
+
+class DialogoResultadosTuss(DialogoBase):
+    """Lista procedimentos TUSS encontrados online; `escolhido` = (codigo, nome)."""
+
+    def __init__(self, parent: tk.Misc, itens: list[tuple[str, str]], termo: str = ""):
+        super().__init__(parent, "Resultados da ANS", largura=560, altura=420)
+        self.escolhido: tuple[str, str] | None = None
+
+        outer = tk.Frame(self, bg=BG, padx=20, pady=16)
+        outer.pack(fill="both", expand=True)
+
+        tk.Label(outer, text="Resultados na TUSS (ANS)", font=FONT_TITLE,
+                 bg=BG, fg=ACCENT).pack(anchor="w")
+        tk.Label(
+            outer, text=f"{len(itens)} procedimento(s) para “{termo}” — "
+                        "selecione o que deseja adicionar",
+            font=FONT_SMALL, bg=BG, fg=TEXT_DIM,
+        ).pack(anchor="w", pady=(2, 8))
+
+        # Botões primeiro (side=bottom) para nunca serem cortados ao redimensionar
+        self._btn_row(outer, ok_text="Selecionar", ok_cmd=self._selecionar)
+
+        frame = tk.Frame(outer, bg=BG)
+        frame.pack(fill="both", expand=True)
+        self._tree = ttk.Treeview(
+            frame, columns=("codigo", "nome"), show="headings",
+            style="Config.Treeview", selectmode="browse",
+        )
+        self._tree.heading("codigo", text="Código")
+        self._tree.heading("nome",   text="Procedimento")
+        self._tree.column("codigo", width=90, stretch=False)
+        self._tree.column("nome",   width=400)
+        vsb = ttk.Scrollbar(frame, orient="vertical", command=self._tree.yview)
+        self._tree.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        self._tree.pack(side="left", fill="both", expand=True)
+
+        for i, (codigo, nome) in enumerate(itens):
+            self._tree.insert("", "end", iid=str(i), values=(codigo, nome))
+        self._itens = itens
+        if itens:
+            self._tree.selection_set("0")
+            self._tree.focus("0")
+
+        self._tree.bind("<Double-Button-1>", lambda e: self._selecionar())
+        self._tree.bind("<Return>",          lambda e: self._selecionar())
+        self.bind("<Escape>", lambda e: self.destroy())
+        self._finalizar()
+        self._tree.focus_set()
+        self.wait_window()
+
+    def _selecionar(self) -> None:
+        sel = self._tree.selection()
+        if not sel:
+            return
+        self.escolhido = self._itens[int(sel[0])]
         self.resultado = True
         self.destroy()
 
@@ -189,11 +264,12 @@ class DialogoDeclaracao(DialogoBase):
             highlightthickness=1, highlightbackground=BORDER,
             highlightcolor=ACCENT, wrap="word", padx=8, pady=6, height=10,
         )
-        self._txt.pack(fill="x")
+        self._txt.pack(fill="both", expand=True)
         self._txt.insert("1.0", template)
 
         self._btn_row(outer, ok_cmd=self._salvar)
         self._e_titulo.focus_set()
+        self._finalizar()
         self.wait_window()
 
     def _salvar(self) -> None:

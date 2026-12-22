@@ -1,162 +1,27 @@
 """
-Testes unitários para clinica_tuss.ui.tab_exames.
+Testes de clinica_tuss.ui.tab_exames: a busca NÃO filtra a lista; ela
+destaca grupos/exames que casam e rola até o primeiro (grupo tem prioridade).
 
-Foco: comportamento do canvas (scroll) durante buscas.
-
-Estratégia: Tkinter exige uma janela raiz para criar widgets, mas não
-precisa exibir nada na tela. Usamos `Tk.withdraw()` para manter a janela
-oculta e `update_idletasks()` para forçar o processamento do layout sem
-entrar no loop de eventos.
+Tk exige uma raiz, mas ela fica oculta (withdraw) e usamos update_idletasks().
 """
 
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 import tkinter as tk
+
+from clinica_tuss.constants import MATCH
 
 
 def _make_db():
-    """Banco em memória com seed completo."""
     from clinica_tuss.database import DB
     return DB(Path(":memory:"))
 
 
-def _make_tab(root, db):
-    """Instancia TabExames dentro de um Frame visível para o canvas calcular geometria."""
-    from clinica_tuss.ui.tab_exames import TabExames
-    tab = TabExames(root, db)
-    tab.pack(fill="both", expand=True)
-    root.update_idletasks()
-    return tab
-
-
-class TestScrollReset(unittest.TestCase):
-    """
-    Verifica que o canvas volta ao topo (yview == 0.0) sempre que
-    uma nova busca é executada, independente da posição anterior.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        """Cria uma janela Tk oculta compartilhada por todos os testes da classe."""
-        cls.root = tk.Tk()
-        cls.root.withdraw()   # sem janela visível na tela
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.root.destroy()
-
-    def setUp(self):
-        self.db  = _make_db()
-        self.tab = _make_tab(self.root, self.db)
-
-    def tearDown(self):
-        self.tab.destroy()
-        self.db.close()
-
-    # ── helpers ──────────────────────────────────────────────────────────────
-
-    def _scroll_down(self):
-        """Simula o usuário descendo o scroll para o final da lista."""
-        self.tab._canvas.yview_moveto(1.0)
-        self.root.update_idletasks()
-
-    def _posicao_scroll(self) -> float:
-        """Retorna a fração do topo visível do canvas (0.0 = início, 1.0 = fim)."""
-        return self.tab._canvas.yview()[0]
-
-    def _buscar(self, termo: str):
-        """Dispara uma busca e aguarda o processamento."""
-        self.tab.busca_var.set(termo)
-        # aplica o filtro diretamente (sem aguardar o debounce de 80ms)
-        self.tab.aplicar_filtro()
-        self.root.update_idletasks()
-
-    # ── testes ────────────────────────────────────────────────────────────────
-
-    def test_scroll_volta_ao_topo_apos_busca(self):
-        """
-        BUG REPORT: slider não volta ao topo após uma busca.
-
-        Pré-condição : canvas deslocado para baixo
-        Ação         : busca que retorna poucos resultados
-        Esperado     : canvas volta para yview == 0.0
-        """
-        self._scroll_down()
-        self.assertGreater(
-            self._posicao_scroll(), 0.0,
-            "Pré-condição falhou: canvas deveria estar deslocado antes da busca",
-        )
-
-        self._buscar("tsh")   # retorna poucos resultados
-
-        self.assertAlmostEqual(
-            self._posicao_scroll(), 0.0, places=2,
-            msg="Canvas deveria voltar ao topo após a busca, mas permaneceu deslocado",
-        )
-
-    def test_scroll_volta_ao_topo_apos_limpar_busca(self):
-        """
-        Complementar: limpar o campo de busca (exibir todos os exames)
-        também deve voltar ao topo.
-        """
-        self._buscar("tsh")
-        self._scroll_down()
-
-        self._buscar("")   # limpa — exibe lista completa
-
-        self.assertAlmostEqual(
-            self._posicao_scroll(), 0.0, places=2,
-            msg="Canvas deveria voltar ao topo ao limpar a busca",
-        )
-
-    def test_scroll_volta_ao_topo_em_buscas_consecutivas(self):
-        """
-        Buscas consecutivas diferentes devem sempre resetar o scroll,
-        mesmo que o usuário role entre elas.
-        """
-        buscas = ["hemo", "tsh", "vit", "psa"]
-        for termo in buscas:
-            self._buscar(termo)
-            self._scroll_down()
-            self._buscar(termo + "x")   # sem resultado — lista vazia
-            self.assertAlmostEqual(
-                self._posicao_scroll(), 0.0, places=2,
-                msg=f"Canvas não voltou ao topo após buscar '{termo}x'",
-            )
-
-    def test_scroll_volta_ao_topo_quando_busca_sem_resultado(self):
-        """
-        Mesmo quando a busca não retorna nenhum exame, o canvas
-        deve estar no topo (exibindo a mensagem 'Nenhum exame encontrado').
-        """
-        self._scroll_down()
-        self._buscar("xyzxyzxyz")
-
-        self.assertAlmostEqual(
-            self._posicao_scroll(), 0.0, places=2,
-            msg="Canvas deveria estar no topo mesmo sem resultados",
-        )
-
-    def test_scroll_comeca_no_topo_na_inicializacao(self):
-        """
-        Regressão: ao abrir o app (sem nenhuma busca),
-        o canvas deve começar no topo.
-        """
-        self.assertAlmostEqual(
-            self._posicao_scroll(), 0.0, places=2,
-            msg="Canvas deveria iniciar no topo",
-        )
-
-
-class TestScrollNaoRegressaoFuncionalidade(unittest.TestCase):
-    """
-    Garante que o fix do scroll não quebra a funcionalidade de busca.
-    """
-
+class _Base(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = tk.Tk()
+        cls.root.geometry("420x300")   # janela baixa: a lista precisa rolar
         cls.root.withdraw()
 
     @classmethod
@@ -164,51 +29,134 @@ class TestScrollNaoRegressaoFuncionalidade(unittest.TestCase):
         cls.root.destroy()
 
     def setUp(self):
+        from clinica_tuss.ui.tab_exames import TabExames
         self.db  = _make_db()
-        self.tab = _make_tab(self.root, self.db)
+        self.tab = TabExames(self.root, self.db)
+        self.tab.pack(fill="both", expand=True)
+        self.root.update_idletasks()
+        self.total_rows = sum(len(g["rows"]) for g in self.tab._grupos_ui)
 
     def tearDown(self):
         self.tab.destroy()
         self.db.close()
 
-    def _buscar(self, termo: str):
+    def buscar(self, termo: str):
         self.tab.busca_var.set(termo)
         self.tab.aplicar_filtro()
         self.root.update_idletasks()
 
-    def _widgets_visiveis(self) -> list[str]:
-        """Retorna os textos dos Labels visíveis no frame da lista."""
-        textos = []
-        for widget in self.tab._frame_lista.winfo_children():
-            for filho in widget.winfo_children():
-                if isinstance(filho, tk.Label) and filho.cget("text"):
-                    textos.append(filho.cget("text"))
-        return textos
+    def topo(self) -> float:
+        return self.tab._canvas.yview()[0]
 
-    def test_resultados_continuam_corretos_apos_fix(self):
-        """Busca retorna os exames esperados mesmo com o reset de scroll."""
-        self._buscar("tsh")
-        textos = self._widgets_visiveis()
-        self.assertTrue(
-            any("40316521" in t for t in textos),
-            "Código do TSH deveria aparecer nos resultados",
+    def rows_visiveis(self) -> int:
+        return sum(
+            1 for g in self.tab._grupos_ui for r in g["rows"]
+            if r["frame"].winfo_manager()
         )
 
-    def test_lista_completa_exibida_sem_busca(self):
-        """Sem termo de busca, todos os grupos devem ser renderizados."""
-        self._buscar("")
-        # Conta Labels com cor de cabeçalho de grupo (ACCENT2 = #7eb8f7)
-        cabecalhos = [
-            filho
-            for w in self.tab._frame_lista.winfo_children()
-            if isinstance(w, tk.Frame)
-            for filho in w.winfo_children()
-            if isinstance(filho, tk.Label) and filho.cget("foreground") == "#7eb8f7"
-        ]
-        self.assertGreater(
-            len(cabecalhos), 0,
-            "Pelo menos um cabeçalho de grupo deveria ser visível",
-        )
+    def grupo(self, nome: str) -> dict:
+        return next(g for g in self.tab._grupos_ui if g["lbl"].cget("text") == nome.upper())
+
+
+class TestBuscaPorGrupo(_Base):
+    def test_rola_ate_o_grupo_e_destaca(self):
+        self.buscar("ists")
+        g = self.grupo("ISTs")
+        self.assertEqual(self.tab._alvos, [g])
+        self.assertEqual(g["lbl"].cget("bg"), MATCH)
+        self.assertGreater(self.topo(), 0.0)
+
+    def test_lista_nao_e_filtrada(self):
+        self.buscar("ists")
+        self.assertEqual(self.rows_visiveis(), self.total_rows)
+
+    def test_grupo_tem_prioridade_sobre_exame(self):
+        # "tsh" casa o grupo "TSH / T4" e o exame TSH: o alvo é só o grupo,
+        # mas o exame também fica destacado
+        self.buscar("tsh")
+        self.assertEqual(self.tab._alvos, [self.grupo("TSH / T4")])
+        self.assertTrue(any(
+            r["bg"] == MATCH for r in self.grupo("TSH / T4")["rows"]
+        ))
+
+
+class TestBuscaPorExame(_Base):
+    def test_destaca_so_o_exame_e_nao_remove_nada(self):
+        self.buscar("hemograma")
+        alvos = self.tab._alvos
+        self.assertTrue(alvos)
+        self.assertTrue(all("lbl_nome" in a for a in alvos))
+        self.assertTrue(all(a["bg"] == MATCH for a in alvos))
+        destacadas = [r for g in self.tab._grupos_ui for r in g["rows"] if r["bg"] == MATCH]
+        self.assertEqual(len(destacadas), len(alvos))
+        self.assertEqual(self.rows_visiveis(), self.total_rows)
+
+    def test_busca_por_codigo(self):
+        self.buscar("40316521")
+        self.assertTrue(any(a["codigo"] == "40316521" for a in self.tab._alvos))
+
+    def test_sem_acento_e_caixa(self):
+        self.buscar("TORAX")
+        self.assertTrue(any("Tórax" in a["nome"] for a in self.tab._alvos))
+
+
+class TestNavegacao(_Base):
+    def test_enter_cicla_e_contador(self):
+        self.buscar("anti")
+        n = len(self.tab._alvos)
+        self.assertGreater(n, 1)
+        self.assertEqual(self.tab._lbl_contador.cget("text"), f"1/{n}")
+        self.tab._navegar(1)
+        self.assertEqual(self.tab._idx, 1 % n)
+        self.tab._navegar(-1)
+        self.assertEqual(self.tab._idx, 0)
+        self.tab._navegar(-1)
+        self.assertEqual(self.tab._idx, n - 1)
+
+    def test_navegar_sem_alvos_nao_quebra(self):
+        self.buscar("xyzxyz")
+        self.tab._navegar(1)
+        self.assertEqual(self.tab._lbl_contador.cget("text"), "")
+
+
+class TestLimparEBotaoOnline(_Base):
+    def test_limpar_remove_destaques_e_volta_ao_topo(self):
+        self.buscar("ists")
+        self.buscar("")
+        self.assertEqual(self.tab._destacados, [])
+        self.assertAlmostEqual(self.topo(), 0.0, places=2)
+        self.assertTrue(all(
+            r["bg"] != MATCH for g in self.tab._grupos_ui for r in g["rows"]
+        ))
+        self.assertEqual(self.tab._lbl_contador.cget("text"), "")
+
+    def test_buscas_consecutivas_trocam_destaque(self):
+        self.buscar("tsh")
+        self.buscar("hemograma")
+        nomes = [r["nome"] for g in self.tab._grupos_ui for r in g["rows"] if r["bg"] == MATCH]
+        self.assertTrue(nomes)
+        self.assertTrue(all("hemograma" in n.lower() for n in nomes))
+
+    def test_sem_resultado_mantem_lista_e_mostra_botao_online(self):
+        self.buscar("xyzxyzxyz")
+        self.assertEqual(self.rows_visiveis(), self.total_rows)
+        self.assertTrue(self.tab._online.winfo_manager())
+
+    def test_com_resultado_esconde_botao_online(self):
+        self.buscar("xyzxyzxyz")
+        self.buscar("hemograma")
+        self.assertFalse(self.tab._online.winfo_manager())
+
+
+class TestRecarregar(_Base):
+    def test_novo_exame_aparece_e_busca_e_reaplicada(self):
+        gid = self.db.grupos()[0]["id"]
+        self.buscar("zzznovoexame")
+        self.assertFalse(self.tab._alvos)
+        self.db.adicionar_exame(gid, "99999999", "ZzzNovoExame")
+        self.tab.recarregar()
+        self.assertTrue(any(a["codigo"] == "99999999" for a in self.tab._alvos))
+        self.assertEqual(self.rows_visiveis(), self.total_rows + 1)
 
 
 if __name__ == "__main__":

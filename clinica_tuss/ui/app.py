@@ -77,7 +77,7 @@ class App(tk.Tk):
         self._tab_config = TabConfig(
             nb,
             self._db,
-            on_exames_alterados=self._tab_exames.aplicar_filtro,
+            on_exames_alterados=self._tab_exames.recarregar,
             on_declaracoes_alteradas=self._tab_decl.atualizar_combo,
         )
 
